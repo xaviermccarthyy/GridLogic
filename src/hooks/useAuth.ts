@@ -47,7 +47,8 @@ function loadAuth(): AuthState {
       return { user, token };
     }
     return { user: null, token: null };
-  } catch {
+  } catch (error) {
+    console.error("[Storage] Failed to parse auth data, using defaults:", error);
     return { user: null, token: null };
   }
 }

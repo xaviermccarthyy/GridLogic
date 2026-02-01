@@ -53,6 +53,7 @@ const initialData = {
   clientErrors: [],
   jobCosts: [],
   maintenance: [],
+  revokedTokens: [],
 };
 const db = new Low(adapter, initialData);
 
@@ -65,6 +66,7 @@ try {
   db.data.clientErrors ??= [];
   db.data.jobCosts ??= [];
   db.data.maintenance ??= [];
+  db.data.revokedTokens ??= [];
 } catch (error) {
   console.error("[DB] Failed to read database, starting with defaults.", error);
   db.data = structuredClone(initialData);
@@ -81,9 +83,9 @@ if (db.data.users.length === 0) {
       passwordHash: hash,
     });
   };
-  await seed("pilot", "pilot123", "Alex Rivera", "pilot");
-  await seed("admin", "admin123", "Jordan Blake", "admin");
-  await seed("owner", "owner123", "Riley Chen", "owner");
+  await seed("pilot", "Pilot123!@#", "Alex Rivera", "pilot");
+  await seed("admin", "Admin123!@#", "Jordan Blake", "admin");
+  await seed("owner", "Owner123!@#", "Riley Chen", "owner");
   await db.write();
 }
 
@@ -96,11 +98,28 @@ app.use(
     hsts: process.env.NODE_ENV === "production"
       ? { maxAge: 63072000, includeSubDomains: true, preload: true }
       : false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "https://js.arcgis.com"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://js.arcgis.com"],
+        connectSrc: ["'self'", "https://*.arcgis.com", "https://services.arcgisonline.com"],
+        imgSrc: ["'self'", "data:", "https:", "blob:"],
+        fontSrc: ["'self'", "https://js.arcgis.com"],
+        workerSrc: ["'self'", "blob:"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+      },
+    },
   })
 );
 app.use(
   cors({
     origin: (origin, callback) => {
+      // In production, require Origin header for security
+      if (!origin && process.env.NODE_ENV === "production") {
+        return callback(new Error("Origin header required"));
+      }
       if (!origin) return callback(null, true);
       if (process.env.NODE_ENV !== "production") return callback(null, true);
       if (FRONTEND_ORIGINS.includes(origin)) return callback(null, true);
@@ -156,6 +175,14 @@ const resetLimiter = rateLimit({
   message: { message: "Too many reset attempts. Try again later." },
 });
 
+const authenticatedLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: "Too many requests. Try again later." },
+});
+
 const logAuthEvent = (userId, username, action, req) => {
   db.data.authLogs.push({
     id: nanoid(),
@@ -168,28 +195,38 @@ const logAuthEvent = (userId, username, action, req) => {
   });
 };
 
-const revokedTokens = new Map();
-
 const isRevoked = (jti) => {
-  const exp = revokedTokens.get(jti);
-  if (!exp) return false;
-  if (Date.now() > exp) {
-    revokedTokens.delete(jti);
+  const token = db.data.revokedTokens.find((t) => t.jti === jti);
+  if (!token) return false;
+  if (Date.now() > token.exp) {
+    db.data.revokedTokens = db.data.revokedTokens.filter((t) => t.jti !== jti);
     return false;
   }
   return true;
 };
 
-const revokeToken = (jti, expSeconds) => {
+const revokeToken = async (jti, expSeconds) => {
   if (!jti || !expSeconds) return;
-  revokedTokens.set(jti, expSeconds * 1000);
+  db.data.revokedTokens.push({ jti, exp: expSeconds * 1000 });
+  await db.write();
 };
 
 const validateString = (value, min, max) => typeof value === "string" && value.trim().length >= min && value.trim().length <= max;
-const validatePassword = (value) =>
-  typeof value === "string" && value.length >= 8 && /[A-Za-z]/.test(value) && /\d/.test(value);
+const validatePassword = (value) => {
+  if (typeof value !== "string" || value.length < 12) return false;
+  const hasLower = /[a-z]/.test(value);
+  const hasUpper = /[A-Z]/.test(value);
+  const hasDigit = /\d/.test(value);
+  const hasSpecial = /[!@#$%^&*(),.?":{}|<>]/.test(value);
+  return hasLower && hasUpper && hasDigit && hasSpecial;
+};
 const validateNumber = (value, min = 0, max = Number.POSITIVE_INFINITY) =>
   typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+const parseNumberParam = (value, defaultValue, min, max) => {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) return defaultValue;
+  return num;
+};
 const LOCATION_LOG_RETENTION_DAYS = Number(process.env.LOCATION_LOG_RETENTION_DAYS || 30);
 
 const roundCoord = (value, digits = 3) => Number(value.toFixed(digits));
@@ -383,15 +420,12 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
   const normalizedUsername = username.trim().toLowerCase();
 
   const user = db.data.users.find((u) => u.username === normalizedUsername);
-  if (!user) {
-    logAuthEvent(null, normalizedUsername, "login_failed", req);
-    await db.write();
-    return res.status(401).json({ message: "Invalid credentials" });
-  }
-
-  const ok = await bcrypt.compare(password, user.passwordHash);
-  if (!ok) {
-    logAuthEvent(user.id, user.username, "login_failed", req);
+  // Use a dummy hash if user doesn't exist to prevent timing attacks
+  const hash = user?.passwordHash || "$2a$10$dummyhashtopreventtimingattackAAAAAAAAAAAAAAAAAAAAAAAA";
+  const ok = await bcrypt.compare(password, hash);
+  
+  if (!user || !ok) {
+    logAuthEvent(user?.id ?? null, normalizedUsername, "login_failed", req);
     await db.write();
     return res.status(401).json({ message: "Invalid credentials" });
   }
@@ -450,7 +484,7 @@ app.post("/api/auth/register", registerLimiter, async (req, res) => {
 
 app.post("/api/auth/logout", authMiddleware, async (req, res) => {
   if (req.user?.jti && req.user?.exp) {
-    revokeToken(req.user.jti, req.user.exp);
+    await revokeToken(req.user.jti, req.user.exp);
   }
   logAuthEvent(req.user.id, req.user.username, "logout", req);
   await db.write();
@@ -512,7 +546,7 @@ app.get("/api/auth/me", authMiddleware, (req, res) => {
   res.json({ user: req.user });
 });
 
-app.post("/api/locations", authMiddleware, async (req, res) => {
+app.post("/api/locations", authMiddleware, authenticatedLimiter, async (req, res) => {
   const { latitude, longitude, accuracy } = req.body ?? {};
   if (typeof latitude !== "number" || typeof longitude !== "number") {
     return res.status(400).json({ message: "Invalid coordinates" });
@@ -543,10 +577,10 @@ app.get("/api/logs/locations", authMiddleware, requireRole(["admin", "owner"]), 
 });
 
 app.get("/api/hotspots", hotspotsLimiter, async (req, res) => {
-  const lat = typeof req.query.lat === "string" ? Number(req.query.lat) : null;
-  const lng = typeof req.query.lng === "string" ? Number(req.query.lng) : null;
-  const radiusKm = typeof req.query.radiusKm === "string" ? Number(req.query.radiusKm) : 25;
-  const limit = typeof req.query.limit === "string" ? Number(req.query.limit) : 25;
+  const lat = typeof req.query.lat === "string" ? parseNumberParam(req.query.lat, null, -90, 90) : null;
+  const lng = typeof req.query.lng === "string" ? parseNumberParam(req.query.lng, null, -180, 180) : null;
+  const radiusKm = typeof req.query.radiusKm === "string" ? parseNumberParam(req.query.radiusKm, 25, 1, 1000) : 25;
+  const limit = typeof req.query.limit === "string" ? parseNumberParam(req.query.limit, 25, 1, 100) : 25;
   const source = typeof req.query.source === "string" ? req.query.source : "all";
 
   const external = source === "local" ? [] : await fetchExternalHotspots();
@@ -561,7 +595,17 @@ app.get("/api/hotspots", hotspotsLimiter, async (req, res) => {
       type: "community",
     }));
 
-  const includeLocal = source !== "public" && req.get("authorization");
+  let includeLocal = false;
+  if (source !== "public" && req.get("authorization")) {
+    try {
+      const authHeader = req.get("authorization");
+      const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : authHeader;
+      jwt.verify(token, JWT_SECRET, { issuer: TOKEN_ISSUER, audience: TOKEN_AUDIENCE });
+      includeLocal = true;
+    } catch {
+      includeLocal = false;
+    }
+  }
   const localLogs = includeLocal
     ? db.data.locationLogs.slice(-2000).filter((log) => typeof log.latitude === "number" && typeof log.longitude === "number")
     : [];
@@ -581,12 +625,12 @@ app.get("/api/hotspots", hotspotsLimiter, async (req, res) => {
   res.json({ hotspots: sorted });
 });
 
-app.get("/api/jobs", authMiddleware, (req, res) => {
+app.get("/api/jobs", authMiddleware, authenticatedLimiter, (req, res) => {
   const jobs = db.data.jobCosts.filter((job) => job.userId === req.user.id);
   res.json({ jobs: jobs.slice(-500).reverse() });
 });
 
-app.post("/api/jobs", authMiddleware, async (req, res) => {
+app.post("/api/jobs", authMiddleware, authenticatedLimiter, async (req, res) => {
   const {
     client,
     jobName,
@@ -623,7 +667,7 @@ app.post("/api/jobs", authMiddleware, async (req, res) => {
   res.json({ job });
 });
 
-app.delete("/api/jobs/:id", authMiddleware, async (req, res) => {
+app.delete("/api/jobs/:id", authMiddleware, authenticatedLimiter, async (req, res) => {
   const { id } = req.params;
   const before = db.data.jobCosts.length;
   db.data.jobCosts = db.data.jobCosts.filter((job) => !(job.id === id && job.userId === req.user.id));
@@ -634,7 +678,7 @@ app.delete("/api/jobs/:id", authMiddleware, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get("/api/maintenance", authMiddleware, async (req, res) => {
+app.get("/api/maintenance", authMiddleware, authenticatedLimiter, async (req, res) => {
   const items = db.data.maintenance.filter((item) => item.userId === req.user.id);
   if (items.length) {
     return res.json({ items: items.slice(-500).reverse() });
@@ -653,7 +697,7 @@ app.get("/api/maintenance", authMiddleware, async (req, res) => {
   res.json({ items: seeded });
 });
 
-app.post("/api/maintenance", authMiddleware, async (req, res) => {
+app.post("/api/maintenance", authMiddleware, authenticatedLimiter, async (req, res) => {
   const { name, intervalHours, lastCompletedHours = 0, notes } = req.body ?? {};
   if (!validateString(name, 2, 120) || !validateNumber(intervalHours, 1, 10000)) {
     return res.status(400).json({ message: "Invalid maintenance fields" });
@@ -675,7 +719,7 @@ app.post("/api/maintenance", authMiddleware, async (req, res) => {
   res.json({ item });
 });
 
-app.patch("/api/maintenance/:id", authMiddleware, async (req, res) => {
+app.patch("/api/maintenance/:id", authMiddleware, authenticatedLimiter, async (req, res) => {
   const { id } = req.params;
   const item = db.data.maintenance.find((entry) => entry.id === id && entry.userId === req.user.id);
   if (!item) return res.status(404).json({ message: "Maintenance item not found" });
@@ -689,7 +733,7 @@ app.patch("/api/maintenance/:id", authMiddleware, async (req, res) => {
   res.json({ item });
 });
 
-app.delete("/api/maintenance/:id", authMiddleware, async (req, res) => {
+app.delete("/api/maintenance/:id", authMiddleware, authenticatedLimiter, async (req, res) => {
   const { id } = req.params;
   const before = db.data.maintenance.length;
   db.data.maintenance = db.data.maintenance.filter((entry) => !(entry.id === id && entry.userId === req.user.id));
