@@ -207,6 +207,9 @@ const isRevoked = (jti) => {
 
 const revokeToken = async (jti, expSeconds) => {
   if (!jti || !expSeconds) return;
+  // Clean up expired tokens before adding new one to prevent unbounded growth
+  const now = Date.now();
+  db.data.revokedTokens = db.data.revokedTokens.filter((token) => token.exp > now);
   db.data.revokedTokens.push({ jti, exp: expSeconds * 1000 });
   await db.write();
 };
@@ -223,6 +226,10 @@ const validatePassword = (value) => {
 const validateNumber = (value, min = 0, max = Number.POSITIVE_INFINITY) =>
   typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 const parseNumberParam = (value, defaultValue, min, max) => {
+  // If defaultValue is null, allow it to pass through for optional parameters
+  if (defaultValue === null && (value === undefined || value === null || value === "")) {
+    return null;
+  }
   const num = Number(value);
   if (!Number.isFinite(num) || num < min || num > max) return defaultValue;
   return num;
@@ -420,8 +427,10 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
   const normalizedUsername = username.trim().toLowerCase();
 
   const user = db.data.users.find((u) => u.username === normalizedUsername);
-  // Use a dummy hash if user doesn't exist to prevent timing attacks
-  const hash = user?.passwordHash || "$2a$10$dummyhashtopreventtimingattackAAAAAAAAAAAAAAAAAAAAAAAA";
+  // Use a proper dummy hash if user doesn't exist to prevent timing attacks
+  // This is bcrypt hash of 'dummy-password-for-timing-attack-prevention'
+  // It ensures constant-time comparison whether user exists or not
+  const hash = user?.passwordHash || "$2a$10$HH5/jXO.woHNq7I8EhqYp.eS16ePeSkviOUYNwxLCqv8jskGbeKFG";
   const ok = await bcrypt.compare(password, hash);
   
   if (!user || !ok) {
