@@ -1,0 +1,79 @@
+{
+  "name": "uas-pilot-mvp",
+  "description": "UAS pilot console for planning, logging, and compliance workflows.",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "author": "UAS Pilot Console",
+  "scripts": {
+    "dev": "vite",
+    "server": "npm --prefix server start",
+    "prebuild": "node scripts/generate-icon.cjs && node scripts/generate-legal-pdfs.cjs",
+    "build": "tsc -b && vite build",
+    "cap:sync": "npx cap sync",
+    "cap:android": "npx cap open android",
+    "cap:ios": "npx cap open ios",
+    "desktop:dev": "npx electron electron/main.cjs",
+    "desktop:build": "set VITE_BASE=./&& npm run build && npx electron-builder --config.win.target=portable",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@arcgis/core": "^4.29.6",
+    "@capacitor/core": "^6.0.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "express-rate-limit": "^7.2.0",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "jszip": "^3.10.1",
+    "lowdb": "^7.0.1",
+    "nanoid": "^5.0.7",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.1.0",
+    "@capacitor/cli": "^8.0.2",
+    "@capacitor/ios": "^6.1.0",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^40.1.0",
+    "electron-builder": "^26.7.0",
+    "pdfkit": "^0.16.0",
+    "typescript": "^5.6.2",
+    "vite": "^7.3.1"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "com.uas.pilotconsole",
+    "productName": "GridLogic",
+    "icon": "assets/icon.png",
+    "files": [
+      "dist/**/*",
+      "electron/main.cjs",
+      "server/**/*"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ]
+    }
+  }
+}
