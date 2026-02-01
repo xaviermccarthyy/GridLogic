@@ -21,9 +21,20 @@ Mission-ready UAS operations console for planning, logging, and compliance.
 
 The frontend proxies /api to http://localhost:4000 during development.
 
+## Default Credentials
+The application comes with seeded user accounts for testing:
+- **Pilot:** username: `pilot`, password: `Pilot123!@#`
+- **Admin:** username: `admin`, password: `Admin123!@#`
+- **Owner:** username: `owner`, password: `Owner123!@#`
+
+**⚠️ Security:** Change these passwords immediately in production! Passwords must be at least 12 characters and include uppercase, lowercase, digits, and special characters.
+
 ## Build
 - npm run build
 - npm run preview
+
+## Security
+See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for detailed security audit results and best practices.
 
 ## Support
 - Email: support@gridlogic.app

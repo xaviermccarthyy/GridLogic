@@ -62,7 +62,8 @@ function loadState(): ProfilesState {
       }
     }
     return fallbackState;
-  } catch {
+  } catch (error) {
+    console.error("[Storage] Failed to parse profiles data, using defaults:", error);
     return fallbackState;
   }
 }
