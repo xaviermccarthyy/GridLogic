@@ -33,6 +33,27 @@ The application comes with seeded user accounts for testing:
 - npm run build
 - npm run preview
 
+## Deploy (Recommended)
+This repo ships with a GitHub Pages workflow for the frontend and a Render blueprint for the backend.
+
+### 1) Deploy backend on Render
+1) Create a new Render Web Service from this repo.
+2) Render will read render.yaml automatically.
+3) Update the FRONTEND_ORIGINS value in render.yaml (or in Render env vars) to match your GitHub Pages URL:
+   - https://<your-github-username>.github.io/<your-repo-name>
+4) Copy the deployed backend URL (example: https://gridlogic-api.onrender.com).
+
+### 2) Deploy frontend on GitHub Pages
+1) In your GitHub repo, go to Settings → Pages and set “Build and deployment” to GitHub Actions.
+2) Add a repository secret named VITE_API_BASE with your backend URL from Render (no trailing slash).
+3) Push to main/master to trigger the workflow.
+
+The workflow builds the site with VITE_BASE set to your repo name and publishes the dist folder.
+
+### Notes
+- If you use a custom domain for GitHub Pages, update FRONTEND_ORIGINS on Render accordingly.
+- For production, rotate the default credentials and set a strong JWT_SECRET.
+
 ## Security
 See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for detailed security audit results and best practices.
 

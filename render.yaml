@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: gridlogic-api
+    env: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_ORIGINS
+        value: https://<your-github-username>.github.io/<your-repo-name>

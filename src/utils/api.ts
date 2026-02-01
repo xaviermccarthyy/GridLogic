@@ -14,6 +14,15 @@ const getHostApiBase = () => {
   return `${httpProtocol}//${resolvedHost}:4000`;
 };
 
+const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") ?? "";
+
+const buildApiUrl = (path: string) => {
+  if (path.startsWith("http://") || path.startsWith("https://")) return path;
+  if (path.startsWith("/api") && API_BASE) return `${API_BASE}${path}`;
+  if (path.startsWith("/api") && isNativePlatform()) return `${getHostApiBase()}${path}`;
+  return path;
+};
+
 const isNativePlatform = () =>
   (typeof Capacitor.isNativePlatform === "function" && Capacitor.isNativePlatform()) ||
   Capacitor.getPlatform() !== "web";
@@ -88,14 +97,12 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}, tok
     }
   };
 
-  const initialUrl = path.startsWith("/api") && isNativePlatform()
-    ? `${getHostApiBase()}${path}`
-    : path;
+  const initialUrl = buildApiUrl(path);
 
   try {
     return await doFetch(initialUrl, 0);
   } catch (error) {
-    if (path.startsWith("/api") && typeof window !== "undefined") {
+    if (path.startsWith("/api") && typeof window !== "undefined" && !API_BASE) {
       const directUrl = `${getHostApiBase()}${path}`;
       return await doFetch(directUrl, 0);
     }

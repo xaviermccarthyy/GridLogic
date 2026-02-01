@@ -51,6 +51,7 @@ export function HeaderMap({
   const layerRefs = useRef<Record<string, FeatureLayer | null>>({});
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showLayers, setShowLayers] = useState(false);
+  const hasCenteredOnUserRef = useRef(false);
   const [layerVisibility, setLayerVisibility] = useState(() => {
     const defaults = {
       facility: true,
@@ -386,6 +387,17 @@ export function HeaderMap({
       view.map.basemap = theme === "dark" ? "dark-gray-vector" : "streets-navigation-vector";
     }
   }, [theme]);
+
+  useEffect(() => {
+    if (!currentPosition || hasCenteredOnUserRef.current === true) return;
+    const view = viewRef.current;
+    if (!view) return;
+    const center = [currentPosition.longitude, currentPosition.latitude] as [number, number];
+    view
+      .goTo({ center, zoom: Math.max(view.zoom ?? 10, 12) }, { animate: true })
+      .catch(() => undefined);
+    hasCenteredOnUserRef.current = true;
+  }, [currentPosition?.latitude, currentPosition?.longitude]);
 
   useEffect(() => {
     const layer = graphicsLayerRef.current;
